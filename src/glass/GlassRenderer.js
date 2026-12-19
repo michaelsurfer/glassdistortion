@@ -45,6 +45,20 @@ function getSourceSize(imageSource) {
   return { width, height }
 }
 
+// ImageBitmap uploads can land upside down in WebGL, so paint them onto a canvas first.
+function normalizeUploadSource(imageSource, uploadCanvas) {
+  if (typeof ImageBitmap === 'undefined' || !(imageSource instanceof ImageBitmap)) {
+    return imageSource
+  }
+
+  const { width, height } = getSourceSize(imageSource)
+  uploadCanvas.width = width
+  uploadCanvas.height = height
+  const context = uploadCanvas.getContext('2d')
+  context.drawImage(imageSource, 0, 0, width, height)
+  return uploadCanvas
+}
+
 /**
  * WebGL2 renderer that applies a reeded / fluted glass distortion.
  * Vertical ribs create horizontal splits and feature echoes.
@@ -67,6 +81,7 @@ export class GlassRenderer {
     this.texture = null
     this.imageWidth = 0
     this.imageHeight = 0
+    this.uploadCanvas = document.createElement('canvas')
 
     this.uniforms = {
       uImage: this.gl.getUniformLocation(this.program, 'uImage'),
@@ -78,6 +93,10 @@ export class GlassRenderer {
       uHqSamples: this.gl.getUniformLocation(this.program, 'uHqSamples'),
       uMirrorX: this.gl.getUniformLocation(this.program, 'uMirrorX'),
       uRotate180: this.gl.getUniformLocation(this.program, 'uRotate180'),
+      uRandomSpecular: this.gl.getUniformLocation(this.program, 'uRandomSpecular'),
+      uSpecularSeed: this.gl.getUniformLocation(this.program, 'uSpecularSeed'),
+      uTime: this.gl.getUniformLocation(this.program, 'uTime'),
+      uDistribution: this.gl.getUniformLocation(this.program, 'uDistribution'),
       uTexelSize: this.gl.getUniformLocation(this.program, 'uTexelSize'),
     }
 
@@ -138,7 +157,8 @@ export class GlassRenderer {
     this.imageHeight = height
     this.texture = this.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, this.texture)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imageSource)
+    const uploadSource = normalizeUploadSource(imageSource, this.uploadCanvas)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, uploadSource)
     return true
   }
 
@@ -159,7 +179,8 @@ export class GlassRenderer {
     this.imageHeight = height
     gl.bindTexture(gl.TEXTURE_2D, this.texture)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imageSource)
+    const uploadSource = normalizeUploadSource(imageSource, this.uploadCanvas)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, uploadSource)
     return true
   }
 
@@ -190,6 +211,13 @@ export class GlassRenderer {
     gl.uniform1f(this.uniforms.uSpecular, settings.specular)
     gl.uniform1f(this.uniforms.uMirrorX, settings.mirrorX ? 1.0 : 0.0)
     gl.uniform1f(this.uniforms.uRotate180, settings.rotate180 ? 1.0 : 0.0)
+    gl.uniform1f(this.uniforms.uRandomSpecular, settings.randomSpecular ? 1.0 : 0.0)
+    gl.uniform1f(this.uniforms.uSpecularSeed, settings.specularSeed || 1)
+    gl.uniform1f(
+      this.uniforms.uTime,
+      settings.specularTime != null ? settings.specularTime : performance.now() / 1000
+    )
+    gl.uniform1f(this.uniforms.uDistribution, settings.distribution || 0)
     // Live/preview uses fewer taps; export uses more.
     gl.uniform1f(this.uniforms.uHqSamples, highQuality ? 9.0 : 3.0)
     gl.uniform2f(
@@ -216,7 +244,11 @@ export class GlassRenderer {
 
     this.render(settings, exportWidth, exportHeight, true)
 
-    const labeledCanvas = compositeWithReedNumbers(this.canvas, settings.reedCount)
+    const labeledCanvas = compositeWithReedNumbers(
+      this.canvas,
+      settings.reedCount,
+      settings.distribution || 0
+    )
 
     return new Promise((resolve, reject) => {
       labeledCanvas.toBlob(

@@ -1,5 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { Box, Typography } from '@mui/material'
+import { Box, IconButton, Tooltip, Typography } from '@mui/material'
+import FullscreenOutlinedIcon from '@mui/icons-material/FullscreenOutlined'
+import FullscreenExitOutlinedIcon from '@mui/icons-material/FullscreenExitOutlined'
 import { GlassRenderer } from '../glass/GlassRenderer.js'
 import { drawReedNumbers } from '../glass/reedNumbers.js'
 
@@ -49,10 +51,33 @@ function waitForVideoDimensions(videoElement) {
   })
 }
 
+// Return the current fullscreen element, including Safari's prefixed API.
+function getFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null
+}
+
 // Fit preview drawing into the available container.
-function getDrawSize(sourceWidth, sourceHeight, containerWidth) {
+function getDrawSize(
+  sourceWidth,
+  sourceHeight,
+  containerWidth,
+  containerHeight,
+  isFullscreen
+) {
   if (!sourceWidth || !sourceHeight || !containerWidth) {
     return { width: 1, height: 1 }
+  }
+
+  if (isFullscreen) {
+    const availableHeight = containerHeight || sourceHeight
+    const scale = Math.min(
+      containerWidth / sourceWidth,
+      availableHeight / sourceHeight
+    )
+    return {
+      width: Math.max(1, Math.round(sourceWidth * scale)),
+      height: Math.max(1, Math.round(sourceHeight * scale)),
+    }
   }
 
   const availableWidth = Math.min(containerWidth, PREVIEW_MAX_WIDTH)
@@ -82,14 +107,10 @@ async function captureFrameAsFile(videoElement, shouldMirror) {
   canvas.height = height
 
   const context = canvas.getContext('2d')
-  // Live WebGL uploads video with UNPACK_FLIP_Y, but canvas 2D drawImage does not.
-  // Flip Y (and mirror X for selfies) so the saved still matches the live preview.
+  // Mirror selfie cameras so the saved photo matches the live preview.
   if (shouldMirror) {
-    context.translate(width, height)
-    context.scale(-1, -1)
-  } else {
-    context.translate(0, height)
-    context.scale(1, -1)
+    context.translate(width, 0)
+    context.scale(-1, 1)
   }
   context.drawImage(videoElement, 0, 0, width, height)
 
@@ -129,12 +150,17 @@ const GlassPreview = forwardRef(function GlassPreview(
   const rendererRef = useRef(null)
   const streamRef = useRef(null)
   const rafRef = useRef(0)
+  const animationRafRef = useRef(0)
   const settingsRef = useRef(settings)
   const imageRef = useRef(imageSource)
   const facingModeRef = useRef(facingMode)
 
   const [cameraReady, setCameraReady] = useState(false)
   const [statusMessage, setStatusMessage] = useState('')
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const isFullscreenRef = useRef(false)
+
+  isFullscreenRef.current = isFullscreen
 
   settingsRef.current = settings
   imageRef.current = imageSource
@@ -227,6 +253,7 @@ const GlassPreview = forwardRef(function GlassPreview(
       overlayCanvas.width,
       overlayCanvas.height,
       currentSettings.reedCount,
+      currentSettings.distribution || 0,
       true
     )
   }
@@ -241,7 +268,13 @@ const GlassPreview = forwardRef(function GlassPreview(
       return
     }
 
-    const size = getDrawSize(image.width, image.height, container.clientWidth)
+    const size = getDrawSize(
+      image.width,
+      image.height,
+      container.clientWidth,
+      container.clientHeight,
+      isFullscreenRef.current
+    )
     renderer.render(getRenderSettings(), size.width, size.height, false)
     syncReedNumberOverlay()
   }
@@ -336,7 +369,9 @@ const GlassPreview = forwardRef(function GlassPreview(
               const size = getDrawSize(
                 video.videoWidth,
                 video.videoHeight,
-                container.clientWidth
+                container.clientWidth,
+                container.clientHeight,
+                isFullscreenRef.current
               )
               renderer.render(getRenderSettings(), size.width, size.height, false)
               syncReedNumberOverlay()
@@ -410,6 +445,84 @@ const GlassPreview = forwardRef(function GlassPreview(
     }
   }, [settings, cameraActive])
 
+  // Animate random growing specular colors on still images.
+  useEffect(() => {
+    if (cameraActive || !imageSource || !settings.randomSpecular) {
+      return undefined
+    }
+
+    let running = true
+
+    // Keep redrawing so the highlight color can grow along each reed.
+    function animateStillPreview() {
+      if (!running) {
+        return
+      }
+      drawStillPreview()
+      animationRafRef.current = requestAnimationFrame(animateStillPreview)
+    }
+
+    animationRafRef.current = requestAnimationFrame(animateStillPreview)
+
+    return () => {
+      running = false
+      if (animationRafRef.current) {
+        cancelAnimationFrame(animationRafRef.current)
+        animationRafRef.current = 0
+      }
+    }
+  }, [cameraActive, imageSource, settings.randomSpecular])
+
+  // Keep React state in sync with the browser fullscreen mode.
+  useEffect(() => {
+    function handleFullscreenChange() {
+      const fullscreenNow = getFullscreenElement() === containerRef.current
+      setIsFullscreen(fullscreenNow)
+    }
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange)
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange)
+
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange)
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange)
+    }
+  }, [])
+
+  // Redraw after entering or leaving fullscreen so the canvas refits.
+  useEffect(() => {
+    if (!cameraActive) {
+      drawStillPreview()
+    }
+  }, [isFullscreen, cameraActive])
+
+  // Enter or exit fullscreen for the preview container.
+  async function toggleFullscreen() {
+    const container = containerRef.current
+    if (!container) {
+      return
+    }
+
+    try {
+      if (getFullscreenElement() === container) {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen()
+        } else if (document.webkitExitFullscreen) {
+          document.webkitExitFullscreen()
+        }
+        return
+      }
+
+      if (container.requestFullscreen) {
+        await container.requestFullscreen()
+      } else if (container.webkitRequestFullscreen) {
+        container.webkitRequestFullscreen()
+      }
+    } catch (error) {
+      console.error(error)
+    }
+  }
+
   const showEmptyState = !imageSource && !cameraActive
   const showCanvas = Boolean(imageSource) || cameraActive
 
@@ -422,13 +535,14 @@ const GlassPreview = forwardRef(function GlassPreview(
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        minHeight: 360,
-        width: '100%',
-        borderRadius: 2,
+        minHeight: isFullscreen ? '100vh' : 360,
+        width: isFullscreen ? '100vw' : '100%',
+        height: isFullscreen ? '100vh' : 'auto',
+        borderRadius: isFullscreen ? 0 : 2,
         overflow: 'hidden',
         background:
           'radial-gradient(circle at 30% 20%, rgba(255,255,255,0.08), transparent 45%), linear-gradient(160deg, #1a1714 0%, #0d0c0b 55%, #151210 100%)',
-        border: '1px solid rgba(255,255,255,0.08)',
+        border: isFullscreen ? 'none' : '1px solid rgba(255,255,255,0.08)',
       }}
     >
       {/* Full-size but invisible: tiny video elements often stop decoding frames. */}
@@ -468,11 +582,34 @@ const GlassPreview = forwardRef(function GlassPreview(
         </Typography>
       )}
 
+      {showCanvas && (
+        <Tooltip title={isFullscreen ? 'Exit full screen' : 'Full screen'}>
+          <IconButton
+            onClick={toggleFullscreen}
+            sx={{
+              position: 'absolute',
+              top: 10,
+              right: 10,
+              zIndex: 3,
+              backgroundColor: 'rgba(15,14,12,0.72)',
+              color: '#f3ebe2',
+              '&:hover': {
+                backgroundColor: 'rgba(15,14,12,0.9)',
+              },
+            }}
+          >
+            {isFullscreen ? <FullscreenExitOutlinedIcon /> : <FullscreenOutlinedIcon />}
+          </IconButton>
+        </Tooltip>
+      )}
+
       <Box
         sx={{
           position: 'relative',
           display: showCanvas ? 'block' : 'none',
-          width: '100%',
+          width: isFullscreen ? 'auto' : '100%',
+          maxWidth: '100%',
+          maxHeight: isFullscreen ? '100%' : 'none',
           lineHeight: 0,
           opacity: cameraActive && !cameraReady ? 0.25 : 1,
         }}
@@ -482,9 +619,10 @@ const GlassPreview = forwardRef(function GlassPreview(
           style={{
             // Keep display:block so the WebGL context stays valid.
             display: 'block',
-            width: '100%',
+            width: isFullscreen ? 'auto' : '100%',
             height: 'auto',
             maxWidth: '100%',
+            maxHeight: isFullscreen ? '100vh' : 'none',
           }}
         />
         <canvas

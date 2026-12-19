@@ -3,13 +3,17 @@ import {
   Button,
   Chip,
   Divider,
+  FormControlLabel,
   MenuItem,
   Slider,
+  Switch,
   TextField,
   Typography,
 } from '@mui/material'
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined'
+import ShuffleOutlinedIcon from '@mui/icons-material/ShuffleOutlined'
 import { PRESETS } from '../glass/defaults.js'
+import DistributionChart from './DistributionChart.jsx'
 
 // Labeled slider used for each glass parameter.
 function SettingSlider({ label, value, min, max, step, onChange, valueLabel }) {
@@ -82,7 +86,12 @@ function ControlPanel({
             key={preset.id}
             label={preset.label}
             clickable
-            onClick={() => onPresetSelect(preset.settings)}
+            onClick={() =>
+              onPresetSelect({
+                ...settings,
+                ...preset.settings,
+              })
+            }
             sx={{ backgroundColor: 'rgba(255,255,255,0.06)' }}
           />
         ))}
@@ -97,6 +106,11 @@ function ControlPanel({
         max={80}
         step={1}
         onChange={(value) => updateSetting('reedCount', value)}
+      />
+      <DistributionChart
+        reedCount={settings.reedCount}
+        distribution={settings.distribution || 0}
+        onChange={(value) => updateSetting('distribution', value)}
       />
       <SettingSlider
         label="Distortion strength"
@@ -134,6 +148,26 @@ function ControlPanel({
         valueLabel={settings.specular.toFixed(2)}
         onChange={(value) => updateSetting('specular', value)}
       />
+
+      <FormControlLabel
+        control={
+          <Switch
+            checked={Boolean(settings.randomSpecular)}
+            onChange={(event) => updateSetting('randomSpecular', event.target.checked)}
+          />
+        }
+        label="Random growing specular color"
+      />
+
+      {settings.randomSpecular && (
+        <Button
+          variant="outlined"
+          startIcon={<ShuffleOutlinedIcon />}
+          onClick={() => updateSetting('specularSeed', Math.random() * 1000)}
+        >
+          Shuffle specular colors
+        </Button>
+      )}
 
       <Divider sx={{ borderColor: 'rgba(255,255,255,0.08)' }} />
 

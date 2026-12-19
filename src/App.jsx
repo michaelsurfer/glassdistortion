@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Alert,
-  AppBar,
   Box,
   Chip,
   Container,
   CssBaseline,
   Snackbar,
-  Toolbar,
   Typography,
   createTheme,
   ThemeProvider,
@@ -60,15 +58,13 @@ const theme = createTheme({
   },
 })
 
-// Load a File or URL into an ImageBitmap for GPU upload.
-async function loadImageBitmap(source) {
-  if (typeof source === 'string') {
-    const response = await fetch(source)
-    const blob = await response.blob()
-    return createImageBitmap(blob)
-  }
-
-  return createImageBitmap(source)
+// Load a URL into an HTMLImageElement for GPU upload.
+// HTML images keep the same top-to-bottom orientation as the original file.
+async function loadPreviewImage(sourceUrl) {
+  const image = new Image()
+  image.src = sourceUrl
+  await image.decode()
+  return image
 }
 
 // Trigger a browser download for the exported blob.
@@ -130,10 +126,10 @@ function App() {
     setErrorMessage('')
 
     try {
-      const bitmap = await loadImageBitmap(source)
-      setImageSource(bitmap)
+      const image = await loadPreviewImage(source)
+      setImageSource(image)
       setImageLabel(label)
-      exportRendererRef.current?.setImage(bitmap)
+      exportRendererRef.current?.setImage(image)
       setInfoMessage(`Loaded ${label}`)
     } catch (error) {
       console.error(error)
@@ -149,7 +145,7 @@ function App() {
       URL.revokeObjectURL(objectUrlRef.current)
     }
     objectUrlRef.current = URL.createObjectURL(file)
-    await applyImageSource(file, file.name)
+    await applyImageSource(objectUrlRef.current, file.name)
   }
 
   // Open the live camera inside the main preview area.
@@ -229,46 +225,8 @@ function App() {
             'radial-gradient(ellipse at top left, rgba(196,149,106,0.16), transparent 40%), radial-gradient(ellipse at bottom right, rgba(143,163,184,0.12), transparent 42%), linear-gradient(180deg, #14110f 0%, #0b0a09 100%)',
         }}
       >
-        <AppBar
-          position="sticky"
-          elevation={0}
-          sx={{
-            backgroundColor: 'rgba(15,14,12,0.8)',
-            borderBottom: '1px solid rgba(255,255,255,0.06)',
-            backdropFilter: 'blur(12px)',
-          }}
-        >
-          <Toolbar sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}>
-            <Typography variant="h6" sx={{ letterSpacing: '0.02em' }}>
-              Glass Distortion
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {cameraActive
-                ? 'Live camera + glass controls'
-                : 'Client-only reeded glass effect'}
-            </Typography>
-          </Toolbar>
-        </AppBar>
-
         <Container maxWidth="lg" sx={{ py: { xs: 3, md: 5 } }}>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <Box sx={{ maxWidth: 720 }}>
-              <Typography
-                variant="h1"
-                sx={{
-                  fontSize: { xs: '2.2rem', md: '3.2rem' },
-                  lineHeight: 1.1,
-                  mb: 1,
-                }}
-              >
-                Glass Distortion
-              </Typography>
-              <Typography variant="body1" color="text.secondary">
-                Upload a photo or use your camera in the preview, tune the vertical flutes,
-                and export a high-quality PNG — all in your browser.
-              </Typography>
-            </Box>
-
             <Box
               sx={{
                 display: 'flex',

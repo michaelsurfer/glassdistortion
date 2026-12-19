@@ -4,6 +4,9 @@ export const DEFAULT_SETTINGS = {
   seam: 0.26,
   blur: 0.4,
   specular: 0.1,
+  randomSpecular: false,
+  specularSeed: 1,
+  distribution: 0,
 }
 
 export const PRESETS = [
